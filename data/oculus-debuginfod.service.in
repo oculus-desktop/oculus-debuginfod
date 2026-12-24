@@ -5,6 +5,8 @@ Requires=oculus-debuginfod.socket
 [Service]
 ExecStart=@libexecdir@/oculus-debuginfod
 DynamicUser=yes
+# It has no home folder; without this the proxy lookup of its downloads fills the journal with dconf warnings
+Environment=GSETTINGS_BACKEND=memory
 CacheDirectory=oculus-debuginfod
 NoNewPrivileges=yes
 CapabilityBoundingSet=
