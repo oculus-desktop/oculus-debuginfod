@@ -1,0 +1,4 @@
+# Everything the tests need; see tests/run.sh.
+FROM quay.io/fedora/fedora:45
+RUN dnf -y -q install meson gcc vala pkgconf-pkg-config glib2-devel libsoup3-devel json-glib-devel libarchive-devel \
+    skopeo gnupg2 zstd python3 rpm-build redhat-rpm-config cpio elfutils elfutils-debuginfod-client gdb curl && dnf -q clean all

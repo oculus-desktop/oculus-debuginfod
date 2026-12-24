@@ -1,0 +1,8 @@
+[Unit]
+Description=Oculus debug symbols for debuginfod clients
+
+[Socket]
+ListenStream=127.0.0.1:8049
+
+[Install]
+WantedBy=sockets.target
