@@ -14,6 +14,15 @@ add_project_arguments('-DConfig_DATADIR="@0@"'.format(datadir), language: 'c')
 
 config_vapi = meson.current_source_dir() / 'src' / 'config.vapi'
 
+daemon_deps = [
+    dependency('gio-2.0', version: '>=2.74'),
+    dependency('gio-unix-2.0'),
+    dependency('json-glib-1.0'),
+    dependency('libsoup-3.0'),
+    dependency('libarchive'),
+    meson.get_compiler('vala').find_library('posix'),
+]
+
 daemon = executable(
     'oculus-debuginfod',
     'src/artifact.vala',
@@ -22,14 +31,7 @@ daemon = executable(
     'src/registry.vala',
     'src/server.vala',
     config_vapi,
-    dependencies: [
-        dependency('gio-2.0', version: '>=2.74'),
-        dependency('gio-unix-2.0'),
-        dependency('json-glib-1.0'),
-        dependency('libsoup-3.0'),
-        dependency('libarchive'),
-        meson.get_compiler('vala').find_library('posix'),
-    ],
+    dependencies: daemon_deps,
     install: true,
     install_dir: libexecdir
 )
@@ -42,6 +44,7 @@ install_data(
 )
 
 subdir('data')
+subdir('tests')
 
 test(
     'end-to-end',
