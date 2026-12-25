@@ -59,7 +59,8 @@ void registry (Soup.Server server, Soup.ServerMessage message, string path, Hash
     var authorization = message.get_request_headers ().get_one ("Authorization");
     var parts = path.split ("/");
     if (path == "/token") {
-        assert (query["scope"] == "repository:symbols:pull" && query["service"] == "fake");
+        assert_cmpstr (query["scope"], CompareOperator.EQ, "repository:symbols:pull");
+        assert_cmpstr (query["service"], CompareOperator.EQ, "fake");
         tokens_given++;
         reply (message, 200, new Bytes ("{\"token\":\"secret\"}".data));
     } else if (parts[1] == "cdn") {
@@ -155,21 +156,23 @@ void test_serves_signed_files () {
     string body;
     string? size;
     downloads = 0;
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/debuginfo", out body, out size) == 200);
-    assert (body == string.nfill (40, 'x').replace ("x", "the debug symbols\n") && size == "720");
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/executable", out body) == 200);
-    assert (body == "the program\n");
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/../src/./hello.c", out body) == 200);
-    assert (body == "int main (void) { return 0; }\n");
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/source/etc/passwd") == 404);
-    assert (daemon.idle);
-    assert (tokens_given > 0 && !token_left_the_registry);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/debuginfo", out body, out size), CompareOperator.EQ, 200);
+    assert_cmpstr (body, CompareOperator.EQ, string.nfill (40, 'x').replace ("x", "the debug symbols\n"));
+    assert_cmpstr (size, CompareOperator.EQ, "720");
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/executable", out body), CompareOperator.EQ, 200);
+    assert_cmpstr (body, CompareOperator.EQ, "the program\n");
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/../src/./hello.c", out body), CompareOperator.EQ, 200);
+    assert_cmpstr (body, CompareOperator.EQ, "int main (void) { return 0; }\n");
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/etc/passwd"), CompareOperator.EQ, 404);
+    assert_true (daemon.idle);
+    assert_cmpuint (tokens_given, CompareOperator.GT, 0);
+    assert_false (token_left_the_registry);
 
     /* What was verified once is not downloaded again: only the signature is */
     var before = downloads;
-    assert (daemon.request ("HEAD", "/buildid/" + id ('a') + "/debuginfo") == 200);
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/hello.c") == 200);
-    assert (downloads == before + 2);
+    assert_cmpuint (daemon.request ("HEAD", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 200);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/hello.c"), CompareOperator.EQ, 200);
+    assert_cmpuint (downloads, CompareOperator.EQ, before + 2);
 }
 
 void test_refuses_what_is_not_vouched_for () {
@@ -178,13 +181,13 @@ void test_refuses_what_is_not_vouched_for () {
     char[] refused = { 'b', 'c', 'd', 'f', '1', '2', '3', '4' };
     foreach (var digit in refused) {
         string body;
-        assert (daemon.request ("GET", "/buildid/" + id (digit) + "/debuginfo", out body) == 502);
-        assert (body == "");
+        assert_cmpuint (daemon.request ("GET", "/buildid/" + id (digit) + "/debuginfo", out body), CompareOperator.EQ, 502);
+        assert_cmpstr (body, CompareOperator.EQ, "");
     }
 
     /* Nothing that failed is left behind to be served later */
     try {
-        assert (Dir.open (daemon.cache).read_name () == null);
+        assert_null (Dir.open (daemon.cache).read_name ());
     } catch (Error e) {
         error ("%s", e.message);
     }
@@ -192,33 +195,33 @@ void test_refuses_what_is_not_vouched_for () {
 
 void test_not_found_and_bad_requests () {
     var daemon = new Daemon ();
-    assert (daemon.request ("GET", "/buildid/" + id ('9') + "/debuginfo") == 404);
-    assert (daemon.request ("GET", "/buildid/" + id ('e') + "/debuginfo") == 404);
-    assert (daemon.request ("GET", "/buildid/" + id ('e') + "/executable") == 200);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('9') + "/debuginfo"), CompareOperator.EQ, 404);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('e') + "/debuginfo"), CompareOperator.EQ, 404);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('e') + "/executable"), CompareOperator.EQ, 200);
 
-    assert (daemon.request ("POST", "/buildid/" + id ('a') + "/debuginfo") == 405);
-    assert (daemon.request ("GET", "/buildid/nothex00/debuginfo") == 400);
-    assert (daemon.request ("GET", "/buildid/" + id ('a')) == 400);
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/secrets") == 400);
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/source/%2e%2e/%2e%2e/etc/passwd") == 400);
+    assert_cmpuint (daemon.request ("POST", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 405);
+    assert_cmpuint (daemon.request ("GET", "/buildid/nothex00/debuginfo"), CompareOperator.EQ, 400);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a')), CompareOperator.EQ, 400);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/secrets"), CompareOperator.EQ, 400);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/%2e%2e/%2e%2e/etc/passwd"), CompareOperator.EQ, 400);
 }
 
 void test_cache_stays_within_its_limit () {
     var daemon = new Daemon (725);
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/executable") == 200);
-    assert (daemon.request ("GET", "/buildid/" + id ('a') + "/debuginfo") == 200);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/executable"), CompareOperator.EQ, 200);
+    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 200);
     /* The older file made room; the one just added stays */
     var executable = add_blob ("executable.gz").substring (7);
     var debuginfo = add_blob ("debuginfo.gz").substring (7);
-    assert (!FileUtils.test (Path.build_filename (daemon.cache, executable), FileTest.EXISTS));
-    assert (FileUtils.test (Path.build_filename (daemon.cache, debuginfo), FileTest.EXISTS));
+    assert_false (FileUtils.test (Path.build_filename (daemon.cache, executable), FileTest.EXISTS));
+    assert_true (FileUtils.test (Path.build_filename (daemon.cache, debuginfo), FileTest.EXISTS));
 }
 
 void test_normalize () {
-    assert (Debuginfod.Server.normalize ("/usr//src/./a.c") == "usr/src/a.c");
-    assert (Debuginfod.Server.normalize ("usr/src/../a.c") == "usr/a.c");
-    assert (Debuginfod.Server.normalize ("usr/../../a.c") == null);
-    assert (Debuginfod.Server.normalize ("usr/..") == null);
+    assert_cmpstr (Debuginfod.Server.normalize ("/usr//src/./a.c"), CompareOperator.EQ, "usr/src/a.c");
+    assert_cmpstr (Debuginfod.Server.normalize ("usr/src/../a.c"), CompareOperator.EQ, "usr/a.c");
+    assert_null (Debuginfod.Server.normalize ("usr/../../a.c"));
+    assert_null (Debuginfod.Server.normalize ("usr/.."));
 }
 
 int main (string[] args) {
