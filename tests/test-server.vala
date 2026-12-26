@@ -151,70 +151,98 @@ class Daemon {
     }
 }
 
+/* Each case's own server, on a cache of its own */
+Daemon running;
+
+void daemon_up () {
+    running = new Daemon ();
+}
+
+/* Room for one of the two files the case asks for */
+void small_cache_up () {
+    running = new Daemon (725);
+}
+
+void daemon_down () {
+    // GLib also calls this for a case it frees without having run it (-p, a subprocess)
+    if (running == null) {
+        return;
+    }
+
+    running.server.disconnect ();
+    try {
+        var dir = Dir.open (running.cache);
+        unowned string? name;
+        while ((name = dir.read_name ()) != null) {
+            assert_cmpint (FileUtils.unlink (Path.build_filename (running.cache, name)), CompareOperator.EQ, 0);
+        }
+    } catch (FileError e) {
+        error ("%s", e.message);
+    }
+    assert_cmpint (DirUtils.remove (running.cache), CompareOperator.EQ, 0);
+    running = null;
+}
+
 void test_serves_signed_files () {
-    var daemon = new Daemon ();
     string body;
     string? size;
     downloads = 0;
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/debuginfo", out body, out size), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/debuginfo", out body, out size), CompareOperator.EQ, 200);
     assert_cmpstr (body, CompareOperator.EQ, string.nfill (40, 'x').replace ("x", "the debug symbols\n"));
     assert_cmpstr (size, CompareOperator.EQ, "720");
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/executable", out body), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/executable", out body), CompareOperator.EQ, 200);
     assert_cmpstr (body, CompareOperator.EQ, "the program\n");
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/../src/./hello.c", out body), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/../src/./hello.c", out body), CompareOperator.EQ, 200);
     assert_cmpstr (body, CompareOperator.EQ, "int main (void) { return 0; }\n");
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/etc/passwd"), CompareOperator.EQ, 404);
-    assert_true (daemon.idle);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/source/etc/passwd"), CompareOperator.EQ, 404);
+    assert_true (running.idle);
     assert_cmpuint (tokens_given, CompareOperator.GT, 0);
     assert_false (token_left_the_registry);
 
     /* What was verified once is not downloaded again: only the signature is */
     var before = downloads;
-    assert_cmpuint (daemon.request ("HEAD", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 200);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/hello.c"), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("HEAD", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/source/usr/src/hello.c"), CompareOperator.EQ, 200);
     assert_cmpuint (downloads, CompareOperator.EQ, before + 2);
 }
 
 void test_refuses_what_is_not_vouched_for () {
-    var daemon = new Daemon ();
     /* wrong blob, larger than signed, bad digest, stranger's key, another build, unsigned, not a manifest, broken */
     char[] refused = { 'b', 'c', 'd', 'f', '1', '2', '3', '4' };
     foreach (var digit in refused) {
         string body;
-        assert_cmpuint (daemon.request ("GET", "/buildid/" + id (digit) + "/debuginfo", out body), CompareOperator.EQ, 502);
+        assert_cmpuint (running.request ("GET", "/buildid/" + id (digit) + "/debuginfo", out body), CompareOperator.EQ, 502);
         assert_cmpstr (body, CompareOperator.EQ, "");
     }
 
     /* Nothing that failed is left behind to be served later */
     try {
-        assert_null (Dir.open (daemon.cache).read_name ());
+        assert_null (Dir.open (running.cache).read_name ());
     } catch (Error e) {
         error ("%s", e.message);
     }
 }
 
 void test_not_found_and_bad_requests () {
-    var daemon = new Daemon ();
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('9') + "/debuginfo"), CompareOperator.EQ, 404);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('e') + "/debuginfo"), CompareOperator.EQ, 404);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('e') + "/executable"), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('9') + "/debuginfo"), CompareOperator.EQ, 404);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('e') + "/debuginfo"), CompareOperator.EQ, 404);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('e') + "/executable"), CompareOperator.EQ, 200);
 
-    assert_cmpuint (daemon.request ("POST", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 405);
-    assert_cmpuint (daemon.request ("GET", "/buildid/nothex00/debuginfo"), CompareOperator.EQ, 400);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a')), CompareOperator.EQ, 400);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/secrets"), CompareOperator.EQ, 400);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/source/%2e%2e/%2e%2e/etc/passwd"), CompareOperator.EQ, 400);
+    assert_cmpuint (running.request ("POST", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 405);
+    assert_cmpuint (running.request ("GET", "/buildid/nothex00/debuginfo"), CompareOperator.EQ, 400);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a')), CompareOperator.EQ, 400);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/secrets"), CompareOperator.EQ, 400);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/source/%2e%2e/%2e%2e/etc/passwd"), CompareOperator.EQ, 400);
 }
 
 void test_cache_stays_within_its_limit () {
-    var daemon = new Daemon (725);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/executable"), CompareOperator.EQ, 200);
-    assert_cmpuint (daemon.request ("GET", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/executable"), CompareOperator.EQ, 200);
+    assert_cmpuint (running.request ("GET", "/buildid/" + id ('a') + "/debuginfo"), CompareOperator.EQ, 200);
     /* The older file made room; the one just added stays */
     var executable = add_blob ("executable.gz").substring (7);
     var debuginfo = add_blob ("debuginfo.gz").substring (7);
-    assert_false (FileUtils.test (Path.build_filename (daemon.cache, executable), FileTest.EXISTS));
-    assert_true (FileUtils.test (Path.build_filename (daemon.cache, debuginfo), FileTest.EXISTS));
+    assert_false (FileUtils.test (Path.build_filename (running.cache, executable), FileTest.EXISTS));
+    assert_true (FileUtils.test (Path.build_filename (running.cache, debuginfo), FileTest.EXISTS));
 }
 
 void test_normalize () {
@@ -253,10 +281,12 @@ int main (string[] args) {
     fake.add_handler (null, registry);
     serve (fake, out registry_url);
 
-    Test.add_func ("/debuginfod/serves", test_serves_signed_files);
-    Test.add_func ("/debuginfod/refuses", test_refuses_what_is_not_vouched_for);
-    Test.add_func ("/debuginfod/not-found", test_not_found_and_bad_requests);
-    Test.add_func ("/debuginfod/cache", test_cache_stays_within_its_limit);
+    var suite = new TestSuite ("debuginfod");
+    suite.add (new TestCase ("serves", daemon_up, test_serves_signed_files, daemon_down));
+    suite.add (new TestCase ("refuses", daemon_up, test_refuses_what_is_not_vouched_for, daemon_down));
+    suite.add (new TestCase ("not-found", daemon_up, test_not_found_and_bad_requests, daemon_down));
+    suite.add (new TestCase ("cache", small_cache_up, test_cache_stays_within_its_limit, daemon_down));
+    TestSuite.get_root ().add_suite ((owned) suite);
     Test.add_func ("/debuginfod/normalize", test_normalize);
     return Test.run ();
 }
